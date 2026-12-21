@@ -1,0 +1,50 @@
+{
+  "name": "dsh-plugin-pair-mode",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Peer Driver ↔ Navigator dual-model supervision with live atomic role swap, Goal-safe visible Chat steering, local-time clickable verdicts, and zero-token loop detection for DeepSeek Harness (macOS, Windows, Linux).",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "pair-mode",
+    "multi-model",
+    "driver-navigator",
+    "copilot"
+  ],
+  "homepage": "https://github.com/sapph1re/dsh-plugin-pair-mode",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/sapph1re/dsh-plugin-pair-mode.git"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "dsh": ">=0.2.0 <1.0.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib/",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
