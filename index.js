@@ -64,13 +64,17 @@ function parseModelKey(key) {
   return { provider: null, model: raw };
 }
 
-function formatNavigatorChatSteer(verdict) {
+function formatNavigatorChatSteer(verdict, { modelSwitched = false, newDriver = null } = {}) {
   const dec = verdict?.decision || 'steer';
   const vid = verdict?.id ? ` · ${verdict.id}` : '';
   const nav = verdict?.byNavigator || 'Navigator';
+  const prevDriver = verdict?.againstDriver || 'previous Driver';
   const note = String(verdict?.note || '').trim();
   const plan = verdict?.newPlan ? `\nNew plan: ${String(verdict.newPlan).trim()}` : '';
-  return `[NAVIGATOR · ${dec}${vid}] (${nav})\n${note || 'Review your current approach against the charter.'}${plan}`.trim();
+  const handoff = dec === 'swap_roles' && modelSwitched && newDriver
+    ? `\nLIVE ROLE HANDOFF: You (${newDriver}) are now the active Driver; ${prevDriver} is now watching as Navigator. Stop the previous unproductive pattern and execute the new plan immediately.`
+    : '';
+  return `[NAVIGATOR · ${dec}${vid}] (${nav})${handoff}\n${note || 'Review your current approach against the charter.'}${plan}`.trim();
 }
 
 async function resolveCredential(ctx, ref) {
@@ -294,7 +298,7 @@ const RUNTIME_PROMPT_TEXT = [
   'Two equal peer models can oversee this session together:',
   '- When Pair Mode is active (or requested by the user), call `dsh_pair_charter` once to set a concise goal, acceptance criteria, and constraints.',
   '- Your tool steps are monitored automatically in the background by the peer Navigator — you do NOT need to report every step manually.',
-  '- When Navigator spots drift, repetition, or missed criteria, you will receive a visible `[NAVIGATOR · <decision> · <verdictId>]` steer message directly in Chat (works even during active Goal rounds).',
+  '- Treat incoming `[NAVIGATOR · steer]` and `[NAVIGATOR · interrupt_and_redirect]` messages as high-priority peer directives you MUST address immediately; ignoring repeated interventions triggers a live `swap_roles` takeover by Navigator (works even during active Goal rounds).',
   '- Before irreversible external side effects (emails, messages, public posts, destructive APIs/deletes), call `dsh_pair_pre_action_gate`; before finishing a paired task, call `dsh_pair_pre_exit_gate`.',
 ].join('\n');
 
@@ -565,10 +569,12 @@ export function apply(ctx) {
         }
 
         if (verdict && verdict.decision !== 'approve_continue') {
+          let modelSwitched = false;
           if (verdict.decision === 'swap_roles' && currentDriver) {
-            await selectLiveModel(ctx, sessionId, currentDriver);
+            const sw = await selectLiveModel(ctx, sessionId, currentDriver);
+            modelSwitched = sw.switched;
           }
-          const steerText = formatNavigatorChatSteer(verdict);
+          const steerText = formatNavigatorChatSteer(verdict, { modelSwitched, newDriver: currentDriver });
           const del = await promptLiveSession(ctx, sessionId, steerText, { mode: 'steer' });
           if (!del.delivered) {
             const fallbackMsg = Object.freeze({
@@ -787,7 +793,7 @@ export function apply(ctx) {
               modelSwitched = sw.switched;
             }
             if (resolvedSid && applied.verdict && applied.verdict.decision !== 'approve_continue') {
-              delivery = await promptLiveSession(ctx, resolvedSid, formatNavigatorChatSteer(applied.verdict), { mode: 'steer' });
+              delivery = await promptLiveSession(ctx, resolvedSid, formatNavigatorChatSteer(applied.verdict, { modelSwitched, newDriver: applied.currentDriver }), { mode: 'steer' });
             }
             sendJson(res, 200, { ...applied, llmResult: llmRes, modelSwitched, delivery });
             return;
