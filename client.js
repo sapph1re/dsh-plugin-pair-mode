@@ -123,6 +123,10 @@ window.__ModuleLoader__.load({
         cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
       }
       .dshpm-hero-btn[data-active="true"] { border-color: #0284c7; background: rgba(2,132,199,0.14); }
+      .dshpm-cadence-box { display: flex; flex-direction: column; gap: 3px; }
+      .dshpm-cadence-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .dshpm-range { width: 100%; height: 18px; margin: 0; accent-color: #0284c7; cursor: pointer; }
+      .dshpm-cadence-scale { display: flex; justify-content: space-between; font-size: 9.5px; opacity: 0.65; }
     `;
 
     async function apiJson(path, { method = 'GET', body } = {}) {
@@ -335,13 +339,17 @@ window.__ModuleLoader__.load({
       const [state, setState] = useState(null);
       const [busy, setBusy] = useState(false);
       const [error, setError] = useState(null);
+      const [cadenceDraft, setCadenceDraft] = useState(12);
       const [verdictLimit, setVerdictLimit] = useState(10);
+      const cadenceTimerRef = useRef(null);
 
       const loadState = useCallback(async (limit = verdictLimit) => {
         if (!sessionId) return;
         try {
           const data = await apiJson(`/state?sessionId=${encodeURIComponent(sessionId)}&verdictLimit=${limit}`);
           setState(data);
+          const srvCadence = Number(data?.copilot?.activeCharter?.cadenceSteps ?? data?.preferredCadenceSteps ?? data?.copilot?.preferredCadenceSteps);
+          if (Number.isFinite(srvCadence) && srvCadence >= 1) setCadenceDraft(srvCadence);
         } catch (err) {
           setError(err.message);
         }
@@ -379,6 +387,54 @@ window.__ModuleLoader__.load({
           setBusy(false);
         }
       };
+
+      const commitCadence = useCallback((steps) => {
+        const n = Math.max(4, Math.min(30, Math.round(Number(steps) || 12)));
+        if (!isActive) {
+          apiJson('/preferred-model', { method: 'POST', body: { cadenceSteps: n } }).catch(() => {});
+        } else if (sessionId) {
+          apiJson('/models', { method: 'POST', body: { sessionId, charterId: charter?.id, cadenceSteps: n } })
+            .then(() => loadState(verdictLimit))
+            .catch((err) => setError(err.message));
+        }
+      }, [isActive, sessionId, charter?.id, loadState, verdictLimit]);
+
+      const handleCadenceInput = (e) => {
+        const val = Number(e.target.value);
+        setCadenceDraft(val);
+        if (cadenceTimerRef.current) clearTimeout(cadenceTimerRef.current);
+        cadenceTimerRef.current = setTimeout(() => {
+          cadenceTimerRef.current = null;
+          commitCadence(val);
+        }, 220);
+      };
+
+      useEffect(() => () => {
+        if (cadenceTimerRef.current) clearTimeout(cadenceTimerRef.current);
+      }, []);
+
+      const cadenceTag = cadenceDraft <= 8 ? 'Frequent' : cadenceDraft <= 16 ? 'Balanced' : 'Relaxed';
+      const renderCadenceSlider = () => h('div', { className: 'dshpm-cadence-box' },
+        h('div', { className: 'dshpm-cadence-head' },
+          h('div', { className: 'dshpm-k' }, 'Check frequency'),
+          h('span', { className: 'dshpm-time' }, `every ${cadenceDraft} steps · ${cadenceTag}`)
+        ),
+        h('input', {
+          type: 'range',
+          className: 'dshpm-range',
+          min: 4,
+          max: 30,
+          step: 2,
+          value: Math.max(4, Math.min(30, cadenceDraft)),
+          title: 'How many Driver tool calls between automatic Navigator checks',
+          onChange: handleCadenceInput,
+        }),
+        h('div', { className: 'dshpm-cadence-scale' },
+          h('span', null, 'Frequent (4)'),
+          h('span', null, 'Balanced (12)'),
+          h('span', null, 'Relaxed (30)')
+        )
+      );
 
       return h(
         React.Fragment,
@@ -463,6 +519,7 @@ window.__ModuleLoader__.load({
                           )
                         )
                       : null,
+                    renderCadenceSlider(),
                     charter.goal
                       ? h('div', null,
                           h('hr', { className: 'dshpm-sep' }),
@@ -528,7 +585,8 @@ window.__ModuleLoader__.load({
                             onChange: (e) => runAction(() => apiJson('/preferred-model', { method: 'POST', body: { navigatorModel: e.target.value } })),
                           }, models.map((m) => h('option', { key: m.key, value: m.key }, m.label)))
                         )
-                      : null
+                      : null,
+                    renderCadenceSlider()
                   )
             )
           : null

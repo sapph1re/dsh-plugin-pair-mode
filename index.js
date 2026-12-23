@@ -410,7 +410,7 @@ export function apply(ctx) {
           || 'default';
         const existing = sessionId ? copilot.getCharterForSession(sessionId) : null;
         if (existing) {
-          const updated = copilot.updateModels({
+          const updated = copilot.updateCharter({
             sessionId,
             charterId: existing.id,
             title: args.title,
@@ -436,7 +436,7 @@ export function apply(ctx) {
           constraints: args.constraints || [],
           driverModel,
           navigatorModel,
-          cadenceSteps: args.cadence_steps || 6,
+          ...(args.cadence_steps !== undefined ? { cadenceSteps: args.cadence_steps } : {}),
         });
         return { summary: `Started Pair Mode: Driver '${ch.driverModel}' ↔ Navigator '${ch.navigatorModel}'.`, data: ch };
       },
@@ -648,6 +648,7 @@ export function apply(ctx) {
             sendJson(res, 200, {
               badges: buildBadges(),
               preferredNavigatorModel: copilot.getPreferredNavigatorModel(),
+              preferredCadenceSteps: copilot.getPreferredCadenceSteps(),
             });
             return;
           }
@@ -660,6 +661,7 @@ export function apply(ctx) {
               models,
               copilot: copilot.getState({ sessionId, verdictLimit }),
               preferredNavigatorModel: copilot.getPreferredNavigatorModel(),
+              preferredCadenceSteps: copilot.getPreferredCadenceSteps(),
             });
             return;
           }
@@ -705,15 +707,20 @@ export function apply(ctx) {
               constraints: Array.isArray(body.constraints) ? body.constraints : [],
               driverModel,
               navigatorModel,
-              cadenceSteps: Number(body.cadenceSteps || 6),
+              ...(body.cadenceSteps !== undefined ? { cadenceSteps: Number(body.cadenceSteps) } : {}),
             });
             sendJson(res, 200, { enabled: true, charter });
             return;
           }
 
           if (subPath === 'preferred-model') {
-            const out = copilot.updateModels({ navigatorModel: body.navigatorModel });
-            sendJson(res, 200, out);
+            if (body.navigatorModel) copilot.setPreferredNavigatorModel(body.navigatorModel);
+            if (body.cadenceSteps !== undefined) copilot.setPreferredCadenceSteps(body.cadenceSteps);
+            sendJson(res, 200, {
+              ok: true,
+              preferredNavigatorModel: copilot.getPreferredNavigatorModel(),
+              preferredCadenceSteps: copilot.getPreferredCadenceSteps(),
+            });
             return;
           }
 
@@ -725,8 +732,17 @@ export function apply(ctx) {
                 return;
               }
             }
-            const out = copilot.updateModels(body);
-            sendJson(res, 200, out);
+            if (body.navigatorModel) copilot.setPreferredNavigatorModel(body.navigatorModel);
+            if (body.cadenceSteps !== undefined && !body.charterId && !body.sessionId) {
+              copilot.setPreferredCadenceSteps(body.cadenceSteps);
+            }
+            const charter = (body.charterId || body.sessionId) ? copilot.updateCharter(body) : null;
+            sendJson(res, 200, {
+              ok: true,
+              charter,
+              preferredNavigatorModel: copilot.getPreferredNavigatorModel(),
+              preferredCadenceSteps: copilot.getPreferredCadenceSteps(),
+            });
             return;
           }
 
@@ -741,7 +757,7 @@ export function apply(ctx) {
             const activeCharter = sid ? copilot.getCharterForSession(sid) : null;
             const liveActualDriver = sid ? await getSessionCurrentModel(ctx, sid) : null;
             if (sid && activeCharter && liveActualDriver && liveActualDriver !== activeCharter.driverModel && liveActualDriver !== activeCharter.navigatorModel) {
-              copilot.updateModels({ sessionId: sid, charterId: activeCharter.id, driverModel: liveActualDriver });
+              copilot.updateCharter({ sessionId: sid, charterId: activeCharter.id, driverModel: liveActualDriver });
               activeCharter.driverModel = liveActualDriver;
             }
             const targetDriver = activeCharter?.navigatorModel || null;
