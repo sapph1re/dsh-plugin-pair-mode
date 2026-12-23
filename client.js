@@ -168,6 +168,7 @@ window.__ModuleLoader__.load({
 
     function jumpToVerdictInChat(verdict) {
       if (typeof document === 'undefined' || !verdict) return false;
+      window.__dshpmAllowScrollUntil = Date.now() + 900;
       const vid = verdict.id || '';
       let target = vid ? document.querySelector(`[data-dshpm-verdict-id="${CSS.escape ? CSS.escape(vid) : vid}"]`) : null;
       if (!target) {
@@ -226,6 +227,124 @@ window.__ModuleLoader__.load({
       return () => {
         disposed = true;
         if (obs) obs.disconnect();
+      };
+    }
+
+    function startChatScrollGuard() {
+      if (typeof document === 'undefined' || typeof window === 'undefined') return () => {};
+      let disposed = false;
+      let rafId = null;
+      const restorers = new Map();
+      const pinnedAway = new WeakMap();
+
+      const allowUntil = (ms) => {
+        const until = Date.now() + ms;
+        if (!window.__dshpmAllowScrollUntil || until > window.__dshpmAllowScrollUntil) {
+          window.__dshpmAllowScrollUntil = until;
+        }
+      };
+      const isAllowedNow = () => Date.now() <= (window.__dshpmAllowScrollUntil || 0);
+
+      const onGlobalClick = (e) => {
+        const t = e.target;
+        if (!t || typeof t.closest !== 'function') return;
+        if (t.closest('[data-row-key^="session:"]')) { allowUntil(900); return; }
+        const btn = t.closest('button');
+        if (btn && !btn.closest('.dshpm-popover') && !btn.closest('[data-composer-seat]') && !btn.closest('form') && (btn.closest('[data-conversation-scroll]') || btn.closest('main'))) {
+          const label = `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('title') || ''} ${btn.textContent || ''}`.trim();
+          if (/bottom|latest|newest|down|tail|вниз|конец/i.test(label) || (label === '' && btn.querySelector('svg') && !btn.closest('article'))) {
+            allowUntil(700);
+            for (const el of restorers.keys()) pinnedAway.set(el, false);
+          }
+        }
+      };
+
+      const attachGuard = (el) => {
+        if (!el || restorers.has(el) || el.getAttribute('data-dshv-scroll-guarded') === '1') return;
+        const scrollTopDesc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+        if (!scrollTopDesc?.get || !scrollTopDesc?.set) return;
+        const origGet = () => scrollTopDesc.get.call(el);
+        const origSet = (v) => scrollTopDesc.set.call(el, v);
+        const origScrollTo = typeof el.scrollTo === 'function' ? el.scrollTo.bind(el) : null;
+
+        const shouldBlock = (nextTop) => {
+          if (isAllowedNow() || !Number.isFinite(nextTop)) return false;
+          const currentTop = origGet();
+          const floor = Math.max(0, el.scrollHeight - el.clientHeight);
+          if (!(nextTop > currentTop + 12 && (floor - nextTop) <= 120)) return false;
+          return Boolean(pinnedAway.get(el)) || (floor - currentTop) > 40;
+        };
+
+        const onWheel = (ev) => {
+          if (ev.deltaY < 0) pinnedAway.set(el, true);
+          else if (ev.deltaY > 0 && Math.max(0, el.scrollHeight - el.clientHeight) - origGet() <= 28) pinnedAway.set(el, false);
+        };
+        const onScroll = () => {
+          const dist = Math.max(0, el.scrollHeight - el.clientHeight) - origGet();
+          if (dist > 48) pinnedAway.set(el, true);
+          else if (dist <= 24) pinnedAway.set(el, false);
+        };
+        const onKeyDown = (ev) => {
+          if (ev.key === 'ArrowUp' || ev.key === 'PageUp' || ev.key === 'Home') pinnedAway.set(el, true);
+          else if (ev.key === 'End') { allowUntil(500); pinnedAway.set(el, false); }
+        };
+
+        try {
+          Object.defineProperty(el, 'scrollTop', {
+            configurable: true,
+            get: () => origGet(),
+            set: (val) => { if (!shouldBlock(Number(val))) origSet(val); },
+          });
+        } catch { return; }
+
+        if (origScrollTo) {
+          el.scrollTo = function guardedScrollTo(arg1, arg2) {
+            const nextTop = arg1 && typeof arg1 === 'object' ? Number(arg1.top) : Number(arg2);
+            const isSmooth = Boolean(arg1 && typeof arg1 === 'object' && arg1.behavior === 'smooth');
+            if (shouldBlock(nextTop)) {
+              if (isSmooth) queueMicrotask(() => { try { el.dispatchEvent(new Event('scrollend')); } catch {} });
+              return;
+            }
+            return origScrollTo(arg1, arg2);
+          };
+        }
+        el.addEventListener('wheel', onWheel, { passive: true });
+        el.addEventListener('scroll', onScroll, { passive: true });
+        el.addEventListener('keydown', onKeyDown, { passive: true });
+        restorers.set(el, () => {
+          el.removeEventListener('wheel', onWheel);
+          el.removeEventListener('scroll', onScroll);
+          el.removeEventListener('keydown', onKeyDown);
+          try { delete el.scrollTop; } catch {}
+          if (origScrollTo) { try { delete el.scrollTo; } catch {} }
+        });
+      };
+
+      const scan = () => {
+        rafId = null;
+        if (disposed) return;
+        for (const el of document.querySelectorAll('[data-conversation-scroll]')) attachGuard(el);
+        for (const [el, restore] of [...restorers.entries()]) {
+          if (!el.isConnected) { restore(); restorers.delete(el); }
+        }
+      };
+      const schedule = () => {
+        if (disposed || rafId !== null) return;
+        rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(scan) : setTimeout(scan, 32);
+      };
+      document.addEventListener('click', onGlobalClick, true);
+      let obs = null;
+      if (typeof MutationObserver !== 'undefined' && document.body) {
+        obs = new MutationObserver(schedule);
+        obs.observe(document.body, { childList: true, subtree: true });
+      }
+      schedule();
+      return () => {
+        disposed = true;
+        document.removeEventListener('click', onGlobalClick, true);
+        if (obs) obs.disconnect();
+        for (const r of restorers.values()) { try { r(); } catch {} }
+        restorers.clear();
       };
     }
 
@@ -644,6 +763,7 @@ window.__ModuleLoader__.load({
         const hub = createHub();
         ctx.effect(() => () => hub.dispose(), 'dsh-plugin-pair-mode: hub');
         ctx.effect(() => startChatSteerHighlighter(), 'dsh-plugin-pair-mode: chat highlighter');
+        ctx.effect(() => startChatScrollGuard(), 'dsh-plugin-pair-mode: chat scroll guard');
 
         ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
           name: 'conversation.session.header.utilities',
